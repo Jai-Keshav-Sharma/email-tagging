@@ -1,0 +1,414 @@
+# Email Tagging Service — Design Notes
+
+Status: **design agreed, implementation NOT started.**
+Last updated: 2026-12-08
+Purpose: capture every agreed decision so nothing is lost between sessions.
+
+---
+
+## 1. Goal
+
+Multi-tenant, config-driven email tagging service, intended to be open-sourced.
+
+- Framework: **LangGraph**, **FastAPI**, **Python** (async everywhere).
+- v1 scope: **tagging only**. Auto-reply comes later.
+- Tags are returned as a flat list, ready for a future Gmail/Outlook inbox integration.
+- Balance speed vs quality; Jev is a first-class provider because it fits that goal.
+
+---
+
+## 2. Flow
+
+Per email (`subject` + `thread`):
+
+```
+START
+  ├─ tagging node: bucket_1  ─┐
+  ├─ tagging node: bucket_2  ─┤  all buckets run in parallel,
+  ├─ ...                     ─┤  each gets the same input
+  └─ tagging node: bucket_N  ─┘
+            │  (fan-in: candidate tags with confidence)
+            ▼
+     validator node  (own provider/model, may differ from tagging)
+            │  removes invalid / low-confidence tags, adjusts confidence
+            ▼
+           END  →  [{tag, confidence}, ...]
+```
+
+- One node per bucket. Buckets are kept separate on purpose: a bucket is one
+  tag "domain", so the LLM is never confused by unrelated tags, which improves
+  reliability.
+- A bucket can emit **zero or more** tags. Zero is not treated specially; tags
+  simply fall below the threshold / fail validation.
+- The validator only **removes / re-scores**. It never adds tags.
+- Final output is flat: **`[{"tag": str, "confidence": float}]`** — no bucket
+  names in the response.
+
+---
+
+## 3. Tenant configuration
+
+Any number of buckets; any number of tags per bucket. A tenant is identified by
+its `namespace`. Example (e-commerce tenant):
+
+```yaml
+namespace: acme-ecom
+
+tagging:
+  provider: jev            # jev | openai | anthropic | gemini
+  model: jev-latest
+
+validation:
+  provider: gemini         # may differ from tagging
+  model: gemini-3-flash
+
+threshold: 0.3             # validator drops final tags below this
+
+buckets:
+  - name: customer inquiries
+    description: "Customer is asking about something before buying."
+    instructions: "..."    # optional, extra guidance for this bucket
+    examples: []           # optional few-shot examples
+    tags:
+      - name: product_inquiry
+        description: "Asks about product specs, availability, pricing."
+      - name: services_inquiry
+        description: "Asks about services offered."
+      - name: staff_inquiry
+        description: "Asks about a specific employee or department."
+
+  - name: order issues
+    description: "Customer has a problem with an existing order or service."
+    tags:
+      - name: product_issue
+        description: "Product arrived broken, wrong, or not as described."
+      - name: service_issue
+        description: "Problem with a service that was delivered."
+      - name: quality_issue
+        description: "Quality of product/service is below expectation."
+      - name: payment_issue
+        description: "Charged wrong, payment failed, refund missing."
+```
+
+Rules:
+
+- `namespace` is the tenant identifier used everywhere (API bodies, Mongo, logs).
+- Each bucket's `name` is that tagging node's name. It is human-readable (e.g.
+  `delivery issues`), must be unique within the namespace, and is the key used
+  to find that node's prompt. `validator` is reserved and cannot be a bucket name.
+- `tagging.provider/model` applies to **all** tagging nodes (one type of LLM
+  per node type). `validation.provider/model` is configured independently.
+- Tag names are **not** required to be globally unique in v1 (no enforcement).
+- `threshold` defaults to `0.3` when omitted, per-tenant override allowed.
+- No thread trimming / body cleaning config — the thread is sent as provided.
+- YAML and JSON are both accepted at import time.
+
+---
+
+## 4. Provider abstraction
+
+Single interface, e.g. `tag(bucket, email) -> list[{tag, confidence}]`, with two
+adapter types:
+
+1. **Generative** (OpenAI / Anthropic / Gemini)
+   - One call per bucket, structured JSON output.
+   - Output restricted to that bucket's tag enum.
+   - Confidence is self-reported by the LLM.
+
+2. **Jev** (TypeSafe AI, `langchain-typesafe` / `TypeSafeClassifier`)
+   - Decision model, returns typed answers + calibrated probabilities; no
+     generated text.
+   - One call per **bucket**, containing N questions (one per tag in the bucket),
+     e.g. `Noul` "does this email fall under `payment_issue`?".
+   - Answers all N questions in one pass → N calibrated confidences.
+   - 70–500 ms per call, no output token cost.
+   - Model ids e.g. `jev-1.13`, alias `jev-latest`.
+
+Per email: **B parallel tagging calls** (B = number of buckets) + **1 validator
+call**. B parallel calls are cheap and keep concerns separated — this is not a
+drawback.
+
+Confidence caveat: Jev probabilities are calibrated; generative models only
+self-report confidence. Thresholds are per-tenant, so this can be tuned.
+
+API keys from env:
+
+```
+OPENAI_API_KEY
+ANTHROPIC_API_KEY
+GEMINI_API_KEY
+TYPESAFE_API_KEY
+```
+
+---
+
+## 5. Graph build & caching
+
+- **MongoDB is the source of truth.** Tenant configs are read from Mongo.
+- On **server startup**: load the highest-version prompt templates and every
+  tenant's highest-version graph spec, compile one LangGraph per tenant, cache it
+  in memory.
+- LangGraph objects are **not serialized** into Mongo. What is stored is the
+  **build spec** (buckets, node ids, prompt versions, provider/model, output
+  schema, threshold). On every start the spec is recompiled deterministically —
+  functionally equivalent to "the graph lives in the DB".
+- Cached graphs are **never rebuilt per request**.
+- **One invalid tenant must not stop the others**: log it, mark its status,
+  skip it, keep starting the rest.
+- Graphs and prompts are **versioned**. Every build creates a new version in the
+  `graphs` collection; startup and rebuilds always use the highest `version`.
+- Cache invalidation only via:
+  - `POST /admin/tenant/reload` (body `{namespace}`) → rebuild + atomic swap
+  - `POST /admin/reload` → rebuild all tenants
+  - server restart
+- Admin routes are guarded by the `X-API-Key` header checked against
+  `ADMIN_API_KEY`.
+
+### Prompts (Mongo-managed)
+
+- Prompt **text** lives in the `prompts` collection — not generated in code, not
+  embedded in the graph spec, not kept as prompt files in the repo.
+- Each doc: `{ namespace, type, node, provider, version, template, updated_at }`.
+  `type` is `tagging` or `validation` (easy to filter in Compass). `node` is the
+  tagging node's name (the bucket `name`, e.g. `delivery issues`) or
+  `"validator"` for the validation node. `provider` is `llm` or `jev`.
+- Every tenant and every node has its own prompt. At startup and on every
+  rebuild, the build loads the **highest `version`** for each
+  `(namespace, node, provider)` and compiles it into that node.
+- A missing prompt fails that tenant's build with a clear error (no fallback).
+- Templates use named placeholders: `{node_name}`, `{node_description}`,
+  `{node_instructions}`, `{node_examples}`, `{tags}`, `{candidates}`,
+  `{threshold}`, `{tag_name}`, `{tag_description}`, `{email}`. Required
+  placeholders are checked at build time.
+- Editing a prompt in Compass (or inserting a new version) takes effect on the
+  **next restart or reload**. No watcher, no auto-reload.
+- `scripts/seed_prompts.py --namespace <namespace>` reads the tenant config and
+  inserts a starter prompt for each node that does not have one yet. It never
+  overwrites existing prompts, so re-running it is safe after hand edits. The
+  starter text lives in that script; after seeding, Mongo is the truth.
+- The graph spec records which prompt versions it used
+  (`spec.prompt_versions: { "<node>": <version> }`); prompt text is not
+  duplicated into `graphs`.
+
+---
+
+## 6. API (v1 — proposal)
+
+### Tag an email
+
+`POST /v1/tag`
+
+```json
+{
+  "namespace": "acme-ecom",
+  "message_id": "optional-caller-id",
+  "subject": "Re: order 1234",
+  "messages": [
+    { "from": "customer@example.com", "date": "2026-12-01T10:00:00Z", "body": "..." },
+    { "from": "support@acme.com",       "date": "2026-12-01T12:00:00Z", "body": "..." }
+  ]
+}
+```
+
+Response:
+
+```json
+{
+  "run_id": "01J...",
+  "tags": [ { "tag": "payment_issue", "confidence": 0.91 } ]
+}
+```
+
+Thread is passed as a structured message list (not one dumped string) so the
+model can tell speakers and order apart.
+
+### Admin
+
+- `POST /admin/tenants` — create/update the tenant whose config is in the body
+  (YAML or JSON, same schema as §3, keyed by `namespace`). Creates a new graph
+  version, compiles it and hot-swaps it into the cache (no restart).
+- `POST /admin/tenant/delete` — body `{ "namespace": "..." }`. Removes the tenant
+  and unloads its graph.
+- `POST /admin/tenant/reload` — body `{ "namespace": "..." }`. Rebuilds that
+  tenant from its stored config.
+- `POST /admin/reload` — rebuilds all tenants.
+- `GET /admin/tenants` — lists tenants with their status.
+
+**No IDs in URL paths.** IDs always travel in request/response bodies.
+
+### Auth
+
+Every route uses an `X-API-Key` header:
+
+- `API_KEY` env var protects `/v1/*`.
+- `ADMIN_API_KEY` env var protects `/admin/*`.
+
+In FastAPI this is `APIKeyHeader(name="X-API-Key")` plus `Security(...)`, so the
+Swagger UI shows an **Authorize** button — paste the key once and every "Try it
+out" request sends it. Missing or wrong key returns 401.
+
+---
+
+## 7. MongoDB layout
+
+DB name configurable (`MONGODB_DB`, default e.g. `email_tagger`). Driver:
+**async PyMongo** (`AsyncMongoClient`; Motor is deprecated/EOL, so we use
+PyMongo's native async API). Atlas free tier (M0) is sufficient.
+
+Collection names are env-configurable (`MONGODB_PROMPTS_COLLECTION`,
+`MONGODB_TENANTS_COLLECTION`, `MONGODB_GRAPHS_COLLECTION`,
+`MONGODB_RUNS_COLLECTION`; defaults `prompts`, `tenants`, `graphs`, `runs`) so
+they can be renamed later without code changes.
+
+### `prompts` (versioned templates — source of truth for prompt text)
+```json
+{
+  "namespace": "acme-ecom",
+  "type": "tagging",
+  "node": "order issues",
+  "provider": "llm",
+  "version": 1,
+  "template": "... named placeholders ...",
+  "updated_at": "..."
+}
+```
+
+`type` is `tagging` or `validation`, so prompts can be filtered by kind in
+Compass. `node` is a bucket name, or `"validator"` for the validation node. The
+highest `version` per `(namespace, type, node, provider)` is used. Hand-editing
+the latest doc in Compass works — a restart or reload picks it up. Inserting a
+doc with a higher `version` also works.
+
+### `tenants`
+```json
+{
+  "namespace": "acme-ecom",
+  "config": { ...raw config... },
+  "config_version": 1,
+  "status": "loaded",
+  "error": null,
+  "updated_at": "..."
+}
+```
+
+### `graphs` (versioned build specs)
+```json
+{
+  "namespace": "acme-ecom",
+  "version": 1,
+  "spec": {
+    "nodes": [ ... ],
+    "prompt_versions": { "customer inquiries": 1, "order issues": 1, "validator": 1 },
+    "tagging": { "provider": "jev", "model": "jev-latest" },
+    "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+    "threshold": 0.3
+  },
+  "status": "loaded",
+  "error": null,
+  "created_at": "..."
+}
+```
+
+Old versions are kept. Startup and every rebuild use the **highest `version`**
+for that namespace.
+
+### `runs` (one doc per tagged email — dashboard source)
+```json
+{
+  "run_id": "01J...",
+  "namespace": "acme-ecom",
+  "graph_version": 1,
+  "message_id": "...",
+  "subject": "...",
+  "messages": [ ...full thread as received... ],
+  "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null } ],
+  "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
+  "tagging": { "provider": "jev", "model": "jev-latest" },
+  "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+  "timings_ms": { "tagging": 120, "validation": 900, "total": 1020 },
+  "error": null,
+  "created_at": "..."
+}
+```
+
+Stores the **actual email + thread + tags**, so the dashboard can show raw
+emails, per-tag counts, most/least used tags, etc. No dashboard endpoints in v1 —
+only the data written to support it.
+
+Candidates and final tags may each carry an optional `reason` string. Generative
+providers can supply one; Jev never emits one, so it is optional and always
+stored as `null` for Jev runs. Reasons are internal (not returned by the tagging
+API) and exist for debugging and the dashboard.
+
+Indexes: `prompts(namespace, type, node, provider, version)` unique,
+`graphs(namespace, version)` unique, `runs(run_id)` unique,
+`runs(namespace, created_at)`, `runs(namespace, message_id)`,
+`tenants(namespace)` unique.
+
+---
+
+## 8. Startup sequence
+
+1. Connect to Mongo (fail fast if unreachable — it is the source of truth).
+2. Load all tenants, and for each the graph doc with the highest `version`.
+3. For each tenant, load the highest prompt version per `(node, provider)`.
+4. Compile each graph from its stored spec + current prompt templates → cache.
+5. Log the prompt and graph versions used per namespace; continue past failures.
+
+---
+
+## 9. Concurrency
+
+- Fully async: async PyMongo, async provider clients, async FastAPI routes.
+- Buckets within one email run via `asyncio.gather`.
+- Many emails are processed concurrently; no blocking between requests.
+- Cache writes use atomic swap (build new graph, then replace reference).
+
+---
+
+## 10. Explicit non-goals for v1
+
+- Auto-reply / drafting.
+- Dashboard UI or dashboard endpoints (data capture only).
+- Thread trimming, body cleaning, token budgeting.
+- Global tag-name uniqueness validation.
+- Validator adding tags.
+- Per-tenant API keys (one global `API_KEY` in v1).
+- Live prompt reloading (edits apply on restart or admin reload).
+
+---
+
+## 11. Remaining questions
+
+None. The design is locked as of 2026-12-08.
+
+## 12. Resolved decisions
+
+- Tenant setup happens through `POST /admin/tenants` (seeding + the future setup
+  UI). Mongo is the source of truth.
+- Request schema: top-level `subject` + `messages[{from, date, body}]`;
+  `message_id` optional.
+- Validator with Jev: final confidence = Jev's probability, no blending with the
+  tagger's score.
+- Optional per-tag `reason` stored when the provider supports it; Jev never does.
+- Collection names env-configurable for later renaming.
+- Tag-name uniqueness is not enforced in v1.
+- Bucket failure policy: if any bucket call fails after retries, the whole request
+  fails (502). No partial tags. The run is recorded with `error`.
+- Every run gets an internal unique `run_id`. It is returned in the tagging
+  response alongside `tags`.
+- No model allowlist. Whatever `model` string the user puts in config is passed
+  through to the provider.
+- IDs are never in URL paths; the tenant identifier is `namespace`, carried in
+  request/response bodies.
+- Auth via `X-API-Key`: `API_KEY` for `/v1/*`, `ADMIN_API_KEY` for `/admin/*`.
+  Works with FastAPI's Swagger "Authorize" button.
+- Graphs are versioned in `graphs`; the highest `version` per namespace is used
+  at startup and on rebuild.
+- `run_id` is stored on every `runs` doc and returned in the tagging response.
+- Prompt text lives in Mongo (`prompts` collection), not in code or the graph
+  spec. One prompt per `(namespace, node, provider)`, highest version used.
+- Editing a prompt by hand in Compass applies on the next restart or reload;
+  `scripts/seed_prompts.py` and direct edits are both supported.
+- Each bucket `name` is its tagging node's name: human-readable, unique per
+  namespace, and the key used to look up its prompt. `validator` is reserved.
