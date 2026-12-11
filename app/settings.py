@@ -1,0 +1,32 @@
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    mongodb_uri: str
+    mongodb_db: str = "email_tagger"
+    mongodb_prompts_collection: str = "prompts"
+    mongodb_tenants_collection: str = "tenants"
+    mongodb_graphs_collection: str = "graphs"
+    mongodb_runs_collection: str = "runs"
+
+    api_key: str = Field(min_length=1)
+    admin_api_key: str = Field(min_length=1)
+
+    openai_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
+    typesafe_api_key: str | None = None
+
+
+settings = Settings()
