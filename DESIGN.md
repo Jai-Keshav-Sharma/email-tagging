@@ -178,8 +178,8 @@ TYPESAFE_API_KEY
 - A missing prompt fails that tenant's build with a clear error (no fallback).
 - Templates use named placeholders: `{node_name}`, `{node_description}`,
   `{node_instructions}`, `{node_examples}`, `{tags}`, `{candidates}`,
-  `{threshold}`, `{tag_name}`, `{tag_description}`, `{email}`. Required
-  placeholders are checked at build time.
+  `{threshold}`, `{tag_name}`, `{tag_description}`, `{mailbox}`, `{email}`.
+  Required placeholders are checked at build time.
 - Editing a prompt in Compass (or inserting a new version) takes effect on the
   **next restart or reload**. No watcher, no auto-reload.
 - `scripts/seed_prompts.py --namespace <namespace>` reads the tenant config and
@@ -201,14 +201,41 @@ TYPESAFE_API_KEY
 ```json
 {
   "namespace": "acme-ecom",
-  "message_id": "optional-caller-id",
+  "source": "gmail",
+  "mailbox": "support@acme.com",
+  "message_id": "18f2c9b7d1a2",
+  "thread_id": "18f2c9a1e4b0",
   "subject": "Re: order 1234",
   "messages": [
-    { "from": "customer@example.com", "date": "2026-12-01T10:00:00Z", "body": "..." },
-    { "from": "support@acme.com",       "date": "2026-12-01T12:00:00Z", "body": "..." }
+    {
+      "message_id": "18f2c9b7d1a2",
+      "internet_message_id": "<abc123@mail.example.com>",
+      "from": { "name": "Jane Doe", "email": "customer@example.com" },
+      "to": [ { "name": "Acme Support", "email": "support@acme.com" } ],
+      "cc": [],
+      "bcc": [],
+      "reply_to": [],
+      "sent_at": "2026-12-01T10:00:00Z",
+      "received_at": "2026-12-01T10:00:02Z",
+      "body_text": "I was charged twice for order 1234. Please refund.",
+      "body_html": "<p>I was charged twice for order 1234. Please refund.</p>"
+    }
   ]
 }
 ```
+
+`source` is `gmail`, `outlook`, or `other`. `message_id` is the provider's
+immutable message id (Outlook callers must use `Prefer: IdType="ImmutableId"`).
+`thread_id` maps to Gmail `threadId` / Graph `conversationId`. `from` and
+`sender` are separate because shared/delegated mailboxes can differ. Times are
+explicit: Gmail `internalDate` / `Date` header, Graph `receivedDateTime` /
+`sentDateTime`. Bodies carry plain text for tagging and the original HTML
+unchanged.
+
+A connector outside this service is responsible for Gmail/Outlook OAuth,
+webhooks or polling, fetching the message, normalizing it into this body, and
+applying the returned tags as labels/categories. This service holds no mailbox
+credentials and never calls Gmail or Microsoft Graph.
 
 Response:
 
@@ -318,7 +345,10 @@ for that namespace.
   "run_id": "01J...",
   "namespace": "acme-ecom",
   "graph_version": 1,
+  "source": "gmail",
+  "mailbox": "support@acme.com",
   "message_id": "...",
+  "thread_id": "...",
   "subject": "...",
   "messages": [ ...full thread as received... ],
   "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null } ],
@@ -337,8 +367,10 @@ only the data written to support it.
 
 Candidates and final tags may each carry an optional `reason` string. Generative
 providers can supply one; Jev never emits one, so it is optional and always
-stored as `null` for Jev runs. Reasons are internal (not returned by the tagging
-API) and exist for debugging and the dashboard.
+stored as `null` for Jev runs. Candidates also carry the tag's configured
+`description` so the validator prompt can show what each tag means. Reasons and
+descriptions are internal (not returned by the tagging API) and exist for
+debugging, validation quality, and the dashboard.
 
 Indexes: `prompts(namespace, type, node, provider, version)` unique,
 `graphs(namespace, version)` unique, `runs(run_id)` unique,
@@ -386,8 +418,11 @@ None. The design is locked as of 2026-12-08.
 
 - Tenant setup happens through `POST /admin/tenants` (seeding + the future setup
   UI). Mongo is the source of truth.
-- Request schema: top-level `subject` + `messages[{from, date, body}]`;
-  `message_id` optional.
+- Request schema: top-level `namespace`, `source`, `mailbox`, required
+  `message_id`, optional `thread_id`, `subject`, and `messages` with structured
+  `from`/`sender`/`to`/`cc`/`bcc`/`reply_to`, explicit `sent_at`/`received_at`,
+  and `body_text`/`body_html`. The external connector owns Gmail/Outlook OAuth,
+  fetching, normalization, and label application.
 - Validator with Jev: final confidence = Jev's probability, no blending with the
   tagger's score.
 - Optional per-tag `reason` stored when the provider supports it; Jev never does.
