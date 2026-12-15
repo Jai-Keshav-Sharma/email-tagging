@@ -1,0 +1,37 @@
+namespace: acme-ecom
+
+tagging:
+  provider: jev
+  model: jev-latest
+
+validation:
+  provider: gemini
+  model: gemini-3-flash
+
+threshold: 0.3
+
+buckets:
+  - name: customer inquiries
+    description: "Customer is asking about something before buying."
+    instructions: "Only tag questions about buying or learning about products and services."
+    examples:
+      - "Do you sell replacement batteries for the X200?"
+    tags:
+      - name: product_inquiry
+        description: "Asks about product specs, availability, pricing."
+      - name: services_inquiry
+        description: "Asks about services offered."
+      - name: staff_inquiry
+        description: "Asks about a specific employee or department."
+
+  - name: order issues
+    description: "Customer has a problem with an existing order or service."
+    tags:
+      - name: product_issue
+        description: "Product arrived broken, wrong, or not as described."
+      - name: service_issue
+        description: "Problem with a service that was delivered."
+      - name: quality_issue
+        description: "Quality of product/service is below expectation."
+      - name: payment_issue
+        description: "Charged wrong, payment failed, refund missing."
