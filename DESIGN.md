@@ -60,7 +60,7 @@ tagging:
 
 validation:
   provider: gemini         # may differ from tagging
-  model: gemini-3.5-flash-lite
+  model: gemini-3-flash
 
 threshold: 0.3             # validator drops final tags below this
 
@@ -339,7 +339,7 @@ doc with a higher `version` also works.
     "nodes": [ ... ],
     "prompt_versions": { "customer inquiries": 1, "order issues": 1, "validator": 1 },
     "tagging": { "provider": "jev", "model": "jev-latest" },
-    "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+    "validation": { "provider": "gemini", "model": "gemini-3-flash" },
     "threshold": 0.3
   },
   "status": "loaded",
@@ -368,7 +368,7 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
   "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null } ],
   "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
   "tagging": { "provider": "jev", "model": "jev-latest" },
-  "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+  "validation": { "provider": "gemini", "model": "gemini-3-flash" },
   "timings_ms": { "tagging": 120, "validation": 900, "total": 1020 },
   "error": null,
   "created_at": "..."
@@ -445,8 +445,6 @@ None. The design is locked as of 2026-12-08.
 - Optional per-tag `reason` stored when the provider supports it; Jev never does.
 - Collection names env-configurable for later renaming.
 - Tag-name uniqueness is not enforced in v1.
-- Example model is `gemini-3.5-flash-lite` (cheap, free-tier friendly). The model
-  string is still config-driven and not restricted to an allowlist.
 - Bucket failure policy: if any bucket call fails after retries, the whole request
   fails (502). No partial tags. The run is recorded with `error`.
 - Every run gets an internal unique `run_id`. It is returned in the tagging
