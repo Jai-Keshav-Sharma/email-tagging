@@ -1,8 +1,8 @@
 namespace: acme-ecom
 
 tagging:
-  provider: jev
-  model: jev-latest
+  provider: gemini
+  model: gemini-3-flash
 
 validation:
   provider: gemini

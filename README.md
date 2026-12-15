@@ -159,7 +159,7 @@ The app loads `.env` into the process environment at startup, so the normal run 
 Tenant setup is a short three-step handshake, because prompts are real data and never hidden defaults in code.
 
 > [!TIP]
-> The included [examples/acme-ecom.yaml](examples/acme-ecom.yaml) tags with Jev (`jev-latest`) and validates with Gemini (`gemini-3-flash`). Set `TYPESAFE_API_KEY` and `GEMINI_API_KEY`, or edit the `tagging` and `validation` providers in the YAML to match the keys you have.
+> The included [examples/acme-ecom.yaml](examples/acme-ecom.yaml) uses Gemini (`gemini-3-flash`) for both tagging and validation. Set `GEMINI_API_KEY`, or edit the `tagging` and `validation` providers in the YAML to match the keys you have.
 
 ### 1. Create the tenant
 
@@ -175,7 +175,7 @@ curl -sS -X POST http://localhost:8000/admin/tenants \
   "namespace": "acme-ecom",
   "graph_version": 1,
   "status": "error",
-  "error": "LookupError: No prompt for namespace='acme-ecom', type='tagging', node='customer inquiries', provider='jev'"
+  "error": "LookupError: No prompt for namespace='acme-ecom', type='tagging', node='customer inquiries', provider='llm'"
 }
 ```
 
@@ -188,8 +188,8 @@ uv run python scripts/seed_prompts.py --namespace acme-ecom
 ```
 
 ```text
-insert  tagging node='customer inquiries' provider='jev' version=1
-insert  tagging node='order issues' provider='jev' version=1
+insert  tagging node='customer inquiries' provider='llm' version=1
+insert  tagging node='order issues' provider='llm' version=1
 insert  validation node='validator' provider='llm' version=1
 Seeded namespace='acme-ecom': inserted=3 skipped=0. Reload the tenant to apply new prompts.
 ```
@@ -314,8 +314,8 @@ A tenant is a YAML or JSON document keyed by `namespace`:
 namespace: acme-ecom
 
 tagging:
-  provider: jev            # jev | openai | anthropic | gemini
-  model: jev-latest
+  provider: gemini         # jev | openai | anthropic | gemini
+  model: gemini-3-flash
 
 validation:
   provider: gemini         # openai | anthropic | gemini (Jev is tagging-only)
@@ -367,7 +367,7 @@ Each document has the shape:
   "namespace": "acme-ecom",
   "type": "tagging",
   "node": "order issues",
-  "provider": "jev",
+  "provider": "llm",
   "version": 1,
   "template": "...",
   "updated_at": "2026-12-14T10:00:00Z"

@@ -55,8 +55,8 @@ its `namespace`. Example (e-commerce tenant):
 namespace: acme-ecom
 
 tagging:
-  provider: jev            # jev | openai | anthropic | gemini
-  model: jev-latest
+  provider: gemini         # jev | openai | anthropic | gemini
+  model: gemini-3-flash
 
 validation:
   provider: gemini         # may differ from tagging
@@ -378,7 +378,7 @@ doc with a higher `version` also works.
   "spec": {
     "nodes": [ ... ],
     "prompt_versions": { "customer inquiries": 1, "order issues": 1, "validator": 1 },
-    "tagging": { "provider": "jev", "model": "jev-latest" },
+    "tagging": { "provider": "gemini", "model": "gemini-3-flash" },
     "validation": { "provider": "gemini", "model": "gemini-3-flash" },
     "threshold": 0.3
   },
@@ -407,7 +407,7 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
   "messages": [ ...full thread as received... ],
   "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null, "description": "Charged wrong, payment failed, refund missing." } ],
   "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
-  "tagging": { "provider": "jev", "model": "jev-latest" },
+  "tagging": { "provider": "gemini", "model": "gemini-3-flash" },
   "validation": { "provider": "gemini", "model": "gemini-3-flash" },
   "timings_ms": { "tagging": 120, "validation": 900, "total": 1020 },
   "error": null,
