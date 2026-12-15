@@ -48,6 +48,12 @@ class TenantConfig(BaseModel):
             raise ValueError("bucket names must be unique within a namespace")
         return self
 
+    @model_validator(mode="after")
+    def validation_provider_supported(self):
+        if self.validation.provider == "jev":
+            raise ValueError("Jev is not supported as a validation provider")
+        return self
+
 
 def parse_config(raw: str, content_type: str) -> TenantConfig:
     if "yaml" in content_type.lower():

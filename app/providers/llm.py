@@ -55,6 +55,7 @@ class LLMProvider(Provider):
             model=config.model,
             model_provider=MODEL_PROVIDERS[config.provider],
             api_key=_api_key(config.provider),
+            max_retries=0,  # retries are handled once at the graph node level
         )
         self._tagger = model.with_structured_output(TaggingOutput)
         self._validator = model.with_structured_output(ValidationOutput)
