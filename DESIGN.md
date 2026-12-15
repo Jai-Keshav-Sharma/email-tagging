@@ -456,6 +456,15 @@ On shutdown, the lifespan closes the Mongo client after in-flight requests finis
 The same close runs if startup fails partway. An exception before startup finishes
 propagates, so uvicorn exits instead of serving with a broken app.
 
+### Tracing (optional)
+
+LangSmith tracing is enabled by environment alone (`LANGSMITH_TRACING`,
+`LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`); LangChain/LangGraph attach the tracer,
+so no graph or provider code changes. `.env` is loaded into the process
+environment at startup, so the normal run command works. Traces contain full
+prompts and email bodies; keep tracing off for sensitive mail or use a
+self-hosted tracer.
+
 ---
 
 ## 9. Concurrency

@@ -127,8 +127,27 @@ docker exec email-tagging python scripts/seed_prompts.py --namespace acme-ecom
 | `ANTHROPIC_API_KEY` | Provider-dependent | Required when a tenant uses `anthropic`. |
 | `GEMINI_API_KEY` | Provider-dependent | Required when a tenant uses `gemini`. |
 | `TYPESAFE_API_KEY` | Provider-dependent | Required when a tenant uses `jev`. |
+| `LANGSMITH_TRACING` | No | Set `true` to enable LangSmith tracing. |
+| `LANGSMITH_API_KEY` | Required when tracing | LangSmith API key. |
+| `LANGSMITH_PROJECT` | No (`default`) | LangSmith project name. |
+| `LANGSMITH_ENDPOINT` | No | Override the LangSmith endpoint (for example the EU region). |
 
 Collection names are also configurable via `MONGODB_PROMPTS_COLLECTION`, `MONGODB_TENANTS_COLLECTION`, `MONGODB_GRAPHS_COLLECTION`, and `MONGODB_RUNS_COLLECTION` (defaults: `prompts`, `tenants`, `graphs`, `runs`).
+
+### Tracing (optional)
+
+Tracing is environment-only: LangChain/LangGraph attach the LangSmith tracer, so no code changes are needed. Add these to `.env`:
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_...
+LANGSMITH_PROJECT=email-tagging
+```
+
+The app loads `.env` into the process environment at startup, so the normal run command picks them up; Docker gets the same variables through `--env-file .env`. Restart the server, and each `POST /v1/tag` appears as a trace containing the graph run, one span per bucket node, the provider calls with their prompts and structured output, and the validator.
+
+> [!WARNING]
+> Traces include full prompts, email bodies, and model outputs. Keep tracing off for real customer mail unless that data may leave your infrastructure; a self-hosted open-source tracer is the alternative.
 
 ---
 
