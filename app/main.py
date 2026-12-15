@@ -32,3 +32,9 @@ app = FastAPI(
 register_error_handlers(app)
 app.include_router(v1_router)
 app.include_router(admin_router)
+
+
+@app.get("/health", tags=["ops"])
+async def health() -> dict[str, str]:
+    """Liveness probe: the process is up and serving requests."""
+    return {"status": "ok"}
