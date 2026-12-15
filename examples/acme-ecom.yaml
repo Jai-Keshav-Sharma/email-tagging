@@ -2,11 +2,11 @@ namespace: acme-ecom
 
 tagging:
   provider: gemini
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 validation:
   provider: gemini
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 threshold: 0.3
 

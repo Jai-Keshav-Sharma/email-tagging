@@ -56,11 +56,11 @@ namespace: acme-ecom
 
 tagging:
   provider: gemini         # jev | openai | anthropic | gemini
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 validation:
   provider: gemini         # may differ from tagging
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 threshold: 0.3             # validator drops final tags below this
 
@@ -378,8 +378,8 @@ doc with a higher `version` also works.
   "spec": {
     "nodes": [ ... ],
     "prompt_versions": { "customer inquiries": 1, "order issues": 1, "validator": 1 },
-    "tagging": { "provider": "gemini", "model": "gemini-3-flash" },
-    "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+    "tagging": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+    "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
     "threshold": 0.3
   },
   "status": "loaded",
@@ -407,8 +407,8 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
   "messages": [ ...full thread as received... ],
   "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null, "description": "Charged wrong, payment failed, refund missing." } ],
   "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
-  "tagging": { "provider": "gemini", "model": "gemini-3-flash" },
-  "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+  "tagging": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+  "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
   "timings_ms": { "tagging": 120, "validation": 900, "total": 1020 },
   "error": null,
   "created_at": "..."

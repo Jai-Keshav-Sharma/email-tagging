@@ -159,7 +159,7 @@ The app loads `.env` into the process environment at startup, so the normal run 
 Tenant setup is a short three-step handshake, because prompts are real data and never hidden defaults in code.
 
 > [!TIP]
-> The included [examples/acme-ecom.yaml](examples/acme-ecom.yaml) uses Gemini (`gemini-3-flash`) for both tagging and validation. Set `GEMINI_API_KEY`, or edit the `tagging` and `validation` providers in the YAML to match the keys you have.
+> The included [examples/acme-ecom.yaml](examples/acme-ecom.yaml) uses Gemini (`gemini-3.5-flash-lite`) for both tagging and validation. Set `GEMINI_API_KEY`, or edit the `tagging` and `validation` providers in the YAML to match the keys you have.
 
 ### 1. Create the tenant
 
@@ -315,11 +315,11 @@ namespace: acme-ecom
 
 tagging:
   provider: gemini         # jev | openai | anthropic | gemini
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 validation:
   provider: gemini         # openai | anthropic | gemini (Jev is tagging-only)
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 threshold: 0.3             # final tags below this are dropped
 
