@@ -433,7 +433,10 @@ Indexes: `prompts(namespace, type, node, provider, version)` unique,
 
 ## 8. Startup sequence
 
-1. Connect to Mongo (fail fast if unreachable — it is the source of truth).
+`uvicorn app.main:app` runs one FastAPI lifespan per process. On startup:
+
+1. Create the graph registry on `app.state` and ensure Mongo indexes (this also
+   connects to Mongo; fail fast if unreachable — Mongo is the source of truth).
 2. Load all tenants (their stored configs are the source of truth).
 3. For each tenant, load the highest prompt version per node/provider and compile
    from stored config + prompts using the same build path as reload → cache,
@@ -441,6 +444,10 @@ Indexes: `prompts(namespace, type, node, provider, version)` unique,
 4. On failure, record an error graph version + tenant status `error` and continue
    with the other tenants.
 5. Log the prompt and graph versions used per namespace.
+
+On shutdown, the lifespan closes the Mongo client after in-flight requests finish.
+The same close runs if startup fails partway. An exception before startup finishes
+propagates, so uvicorn exits instead of serving with a broken app.
 
 ---
 
