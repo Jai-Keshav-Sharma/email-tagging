@@ -1,7 +1,7 @@
 # Email Tagging Service — Design Notes
 
-Status: **design agreed, implementation NOT started.**
-Last updated: 2026-12-08
+Status: **design agreed, implementation in progress.**
+Last updated: 2026-12-15
 Purpose: capture every agreed decision so nothing is lost between sessions.
 
 ---
@@ -60,7 +60,7 @@ tagging:
 
 validation:
   provider: gemini         # may differ from tagging
-  model: gemini-3-flash
+  model: gemini-3.5-flash-lite
 
 threshold: 0.3             # validator drops final tags below this
 
@@ -145,18 +145,28 @@ TYPESAFE_API_KEY
 ## 5. Graph build & caching
 
 - **MongoDB is the source of truth.** Tenant configs are read from Mongo.
-- On **server startup**: load the highest-version prompt templates and every
-  tenant's highest-version graph spec, compile one LangGraph per tenant, cache it
-  in memory.
+- On **server startup**: read every tenant's stored config and the highest-version
+  prompt templates, compile one LangGraph per tenant, cache it in memory.
 - LangGraph objects are **not serialized** into Mongo. What is stored is the
-  **build spec** (buckets, node ids, prompt versions, provider/model, output
-  schema, threshold). On every start the spec is recompiled deterministically —
-  functionally equivalent to "the graph lives in the DB".
+  **build spec** (buckets, node ids, prompt versions, provider/model, threshold).
+  The spec is derived from the tenant config + prompts used for that build and
+  recompiled deterministically on every start/reload — functionally equivalent
+  to "the graph lives in the DB".
 - Cached graphs are **never rebuilt per request**.
 - **One invalid tenant must not stop the others**: log it, mark its status,
   skip it, keep starting the rest.
-- Graphs and prompts are **versioned**. Every build creates a new version in the
-  `graphs` collection; startup and rebuilds always use the highest `version`.
+- Graphs and prompts are **versioned**. Every build attempt (startup, reload,
+  tenant upsert) creates a new version in `graphs`; version = highest existing
+  version for the namespace + 1. A failed build records `status: "error"`,
+  `error: "..."`, `spec: null`.
+- **Failed rebuilds keep the last-known-good graph active.** The new graph is
+  built first; only on success is the cache entry swapped. If an earlier graph
+  was active, it stays in cache and keeps serving until a later build succeeds.
+  The tenant doc is marked `status: "error"` with the error text meanwhile.
+- Cache reads are lock-free lookups of a frozen snapshot; mutations are
+  serialized with one `asyncio.Lock` in the single worker process. Delete
+  removes the tenant doc and unloads the cached graph but keeps graph/prompt
+  history. Reload-all prunes cache entries for tenant docs that no longer exist.
 - Cache invalidation only via:
   - `POST /admin/tenant/reload` (body `{namespace}`) → rebuild + atomic swap
   - `POST /admin/reload` → rebuild all tenants
@@ -258,8 +268,10 @@ model can tell speakers and order apart.
   and unloads its graph.
 - `POST /admin/tenant/reload` — body `{ "namespace": "..." }`. Rebuilds that
   tenant from its stored config.
-- `POST /admin/reload` — rebuilds all tenants.
-- `GET /admin/tenants` — lists tenants with their status.
+- `POST /admin/reload` — rebuilds all tenants (and prunes cached tenants whose
+  docs no longer exist).
+- `GET /admin/tenants` — lists tenants with their status and
+  `active_graph_version` from the in-memory cache (`null` if none is loaded).
 
 **No IDs in URL paths.** IDs always travel in request/response bodies.
 
@@ -327,7 +339,7 @@ doc with a higher `version` also works.
     "nodes": [ ... ],
     "prompt_versions": { "customer inquiries": 1, "order issues": 1, "validator": 1 },
     "tagging": { "provider": "jev", "model": "jev-latest" },
-    "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+    "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
     "threshold": 0.3
   },
   "status": "loaded",
@@ -336,8 +348,10 @@ doc with a higher `version` also works.
 }
 ```
 
-Old versions are kept. Startup and every rebuild use the **highest `version`**
-for that namespace.
+Old versions are kept. New versions are allocated as the **highest existing
+`version`** for that namespace + 1. Startup/reload rebuilds from the current
+tenant config + highest prompts (not from an old spec); a failed attempt stores
+`status: "error"`, the error text, and `spec: null`.
 
 ### `runs` (one doc per tagged email — dashboard source)
 ```json
@@ -354,7 +368,7 @@ for that namespace.
   "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null } ],
   "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
   "tagging": { "provider": "jev", "model": "jev-latest" },
-  "validation": { "provider": "gemini", "model": "gemini-3-flash" },
+  "validation": { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
   "timings_ms": { "tagging": 120, "validation": 900, "total": 1020 },
   "error": null,
   "created_at": "..."
@@ -382,10 +396,13 @@ Indexes: `prompts(namespace, type, node, provider, version)` unique,
 ## 8. Startup sequence
 
 1. Connect to Mongo (fail fast if unreachable — it is the source of truth).
-2. Load all tenants, and for each the graph doc with the highest `version`.
-3. For each tenant, load the highest prompt version per `(node, provider)`.
-4. Compile each graph from its stored spec + current prompt templates → cache.
-5. Log the prompt and graph versions used per namespace; continue past failures.
+2. Load all tenants (their stored configs are the source of truth).
+3. For each tenant, load the highest prompt version per node/provider and compile
+   from stored config + prompts using the same build path as reload → cache,
+   recording a new graph version.
+4. On failure, record an error graph version + tenant status `error` and continue
+   with the other tenants.
+5. Log the prompt and graph versions used per namespace.
 
 ---
 
@@ -428,6 +445,8 @@ None. The design is locked as of 2026-12-08.
 - Optional per-tag `reason` stored when the provider supports it; Jev never does.
 - Collection names env-configurable for later renaming.
 - Tag-name uniqueness is not enforced in v1.
+- Example model is `gemini-3.5-flash-lite` (cheap, free-tier friendly). The model
+  string is still config-driven and not restricted to an allowlist.
 - Bucket failure policy: if any bucket call fails after retries, the whole request
   fails (502). No partial tags. The run is recorded with `error`.
 - Every run gets an internal unique `run_id`. It is returned in the tagging
