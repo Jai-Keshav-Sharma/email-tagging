@@ -310,7 +310,7 @@ the run (and in server logs), not returned in the response body.
 
 ### Auth
 
-Every route uses an `X-API-Key` header:
+Every `/v1/*` and `/admin/*` route uses an `X-API-Key` header:
 
 - `API_KEY` env var protects `/v1/*`.
 - `ADMIN_API_KEY` env var protects `/admin/*`.
@@ -318,6 +318,13 @@ Every route uses an `X-API-Key` header:
 In FastAPI this is `APIKeyHeader(name="X-API-Key")` plus `Security(...)`, so the
 Swagger UI shows an **Authorize** button — paste the key once and every "Try it
 out" request sends it. Missing or wrong key returns 401.
+
+### Health
+
+`GET /health` (no auth) returns `{"status": "ok"}`. It is a liveness probe only:
+it does not ping Mongo or providers, so it cannot flap because a dependency is
+slow. Mongo being unreachable at startup already fails the process (fail fast),
+and provider failures surface as `502` on the affected request.
 
 ---
 

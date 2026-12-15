@@ -95,6 +95,8 @@ Open [http://localhost:8000/docs](http://localhost:8000/docs). Click **Authorize
 
 On startup, the app connects to Mongo, ensures indexes, loads every stored tenant, and caches its compiled graph. If Mongo is unreachable, startup fails fast instead of serving a broken app.
 
+`GET /health` returns `{"status": "ok"}` without a key, for container and orchestrator liveness probes. It does not touch Mongo or providers, so a slow dependency cannot mark a healthy process as dead.
+
 ### Or run it in a container
 
 ```bash
@@ -367,7 +369,7 @@ Required placeholders depend on prompt type/provider; unknown placeholders, miss
 
 | Area | Files | What lives there |
 |---|---|---|
-| API | `app/main.py`, `app/routes.py`, `app/auth.py`, `app/errors.py` | FastAPI lifespan, routers, API-key guards, standard error envelope. |
+| API | `app/main.py`, `app/routes.py`, `app/auth.py`, `app/errors.py` | FastAPI lifespan, routers, health probe, API-key guards, standard error envelope. |
 | Config & data | `app/settings.py`, `app/schemas.py`, `app/tenant_config.py`, `app/db.py` | Env settings, canonical email/tag request models, tenant YAML/JSON validation, async Mongo client and indexes. |
 | Tagging core | `app/nodes.py`, `app/graph.py`, `app/graph_registry.py` | Bucket and validator node factories, per-tenant graph build and retry policy, in-memory cache with versioned builds and admin reload logic. |
 | Prompts & providers | `app/prompts.py`, `app/providers/base.py`, `app/providers/llm.py`, `app/providers/jev.py` | Versioned prompt loading/rendering, provider interface, generative structured-output adapter, Jev classifier adapter. |
