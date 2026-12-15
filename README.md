@@ -109,6 +109,9 @@ The container exposes port `8000`, runs as a non-root user, and starts a single 
 > [!NOTE]
 > `MONGODB_URI` must be reachable from inside the container. For Docker Desktop on the host machine, that usually means using `host.docker.internal` in the URI; in a compose/Kubernetes setup, use the Mongo service name.
 
+> [!IMPORTANT]
+> Keep values in `.env` unquoted. Local dotenv parsing strips quotes, but `docker run --env-file` does not, so `MONGODB_URI="..."` reaches the container with literal quotes and fails URI parsing.
+
 Run the seeder inside the container with:
 
 ```bash
