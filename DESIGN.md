@@ -202,7 +202,7 @@ TYPESAFE_API_KEY
 
 ---
 
-## 6. API (v1 — proposal)
+## 6. API (v1)
 
 ### Tag an email
 
@@ -251,27 +251,60 @@ Response:
 
 ```json
 {
-  "run_id": "01J...",
+  "run_id": "6f1c9a2b8d3e4f5a9b7c0d1e2f3a4b5c",
   "tags": [ { "tag": "payment_issue", "confidence": 0.91 } ]
 }
 ```
 
+`run_id` is a UUID4 hex string (`uuid.uuid4().hex`).
+
 Thread is passed as a structured message list (not one dumped string) so the
 model can tell speakers and order apart.
+
+### Errors
+
+All errors use one envelope:
+
+```json
+{ "error": { "code": "...", "message": "...", "run_id": null } }
+```
+
+- `400` — `invalid_tenant_config` (bad YAML/JSON or invalid tenant config) or
+  `bad_request`
+- `401` — `unauthorized` (missing or wrong `X-API-Key`; also sends
+  `WWW-Authenticate: APIKey`)
+- `404` — `tenant_not_found` / `not_found`
+- `405` — `method_not_allowed`
+- `422` — `validation_error` (request model validation; message joins
+  `location: reason` entries)
+- `502` — `tagging_failed` (a graph call failed after retries; the failed run
+  is stored with `error`, and the envelope's `run_id` matches it)
+
+`run_id` is `null` except on `502 tagging_failed`. Provider errors are stored on
+the run (and in server logs), not returned in the response body.
 
 ### Admin
 
 - `POST /admin/tenants` — create/update the tenant whose config is in the body
   (YAML or JSON, same schema as §3, keyed by `namespace`). Creates a new graph
-  version, compiles it and hot-swaps it into the cache (no restart).
+  version, compiles it and hot-swaps it into the cache (no restart). Returns
+  `{ "namespace", "graph_version", "status", "error" }` with status 200; a build
+  failure still returns 200 with `status: "error"` and the error text because the
+  config was stored. Invalid YAML/JSON or invalid tenant config returns 400
+  `invalid_tenant_config`. The body schema is documented in OpenAPI for both
+  `application/json` and `application/yaml`.
 - `POST /admin/tenant/delete` — body `{ "namespace": "..." }`. Removes the tenant
-  and unloads its graph.
+  from `tenants` and unloads its cached graph. Returns
+  `{ "namespace", "deleted": true }`; 404 `tenant_not_found` if no tenant doc or
+  cached graph existed.
 - `POST /admin/tenant/reload` — body `{ "namespace": "..." }`. Rebuilds that
-  tenant from its stored config.
+  tenant from its stored config and returns the same result object as tenant
+  create/update. Missing tenant returns 404 `tenant_not_found`.
 - `POST /admin/reload` — rebuilds all tenants (and prunes cached tenants whose
-  docs no longer exist).
-- `GET /admin/tenants` — lists tenants with their status and
-  `active_graph_version` from the in-memory cache (`null` if none is loaded).
+  docs no longer exist). Returns a JSON array of the result objects above.
+- `GET /admin/tenants` — returns a JSON array of tenant docs sorted by namespace,
+  including their status and `active_graph_version` from the in-memory cache
+  (`null` if none is loaded).
 
 **No IDs in URL paths.** IDs always travel in request/response bodies.
 
@@ -356,7 +389,7 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
 ### `runs` (one doc per tagged email — dashboard source)
 ```json
 {
-  "run_id": "01J...",
+  "run_id": "6f1c9a2b8d3e4f5a9b7c0d1e2f3a4b5c",
   "namespace": "acme-ecom",
   "graph_version": 1,
   "source": "gmail",
@@ -365,7 +398,7 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
   "thread_id": "...",
   "subject": "...",
   "messages": [ ...full thread as received... ],
-  "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null } ],
+  "candidates": [ { "node": "order issues", "tag": "payment_issue", "confidence": 0.84, "reason": null, "description": "Charged wrong, payment failed, refund missing." } ],
   "final_tags": [ { "tag": "payment_issue", "confidence": 0.91, "reason": null } ],
   "tagging": { "provider": "jev", "model": "jev-latest" },
   "validation": { "provider": "gemini", "model": "gemini-3-flash" },
@@ -378,6 +411,11 @@ tenant config + highest prompts (not from an old spec); a failed attempt stores
 Stores the **actual email + thread + tags**, so the dashboard can show raw
 emails, per-tag counts, most/least used tags, etc. No dashboard endpoints in v1 —
 only the data written to support it.
+
+On success, `timings_ms` is the graph's `tagging`/`validation` timings plus the
+API's wall-clock `total`. On a failed tagging request (502), a run doc is still
+stored with the same `run_id`, empty `candidates`/`final_tags`, `timings_ms`
+containing only `total`, and `error` set to `<ExceptionType>: <message>`.
 
 Candidates and final tags may each carry an optional `reason` string. Generative
 providers can supply one; Jev never emits one, so it is optional and always
