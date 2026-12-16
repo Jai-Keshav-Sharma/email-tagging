@@ -24,6 +24,7 @@ No Gmail or Outlook code lives here. A separate connector owns OAuth, fetching, 
 <p align="center">
   <a href="#why-this-exists">Why</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#in-gmail">In Gmail</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#your-first-tenant">First tenant</a> ·
   <a href="#tag-an-email">Tag an email</a><br/>
@@ -74,6 +75,16 @@ A request travels through four small steps:
 2. **Fan out.** The email goes to every bucket node at once. Each bucket uses the tenant's tagging provider and prompt.
 3. **Fan in and validate.** Candidates merge into the validator, which sees the email, candidates, and threshold. Tags below the tenant threshold are dropped in code.
 4. **Store and answer.** The run is written to MongoDB, then the API returns `run_id` and a flat list of `{tag, confidence}`.
+
+## In Gmail
+
+The tagging service stays provider-agnostic. The [Email Connector](https://github.com/Jai-Keshav-Sharma/email-connector) applies the returned tags as Gmail labels, creating any missing labels. A thread can match tags from several buckets at once:
+
+![Gmail thread with payment_issue, product_inquiry, product_issue, quality_issue, and services_inquiry labels](docs/screenshots/gmail-multi-tag.png)
+
+A single-tag thread follows the same path:
+
+![Gmail thread with a product_inquiry label](docs/screenshots/gmail-single-tag.png)
 
 ---
 
