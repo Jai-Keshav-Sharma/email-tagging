@@ -9,13 +9,13 @@
 <h1 align="center">Email Tagging</h1>
 
 <p align="center">
-  <strong>Turn noisy email threads into clean, confidence-scored tags.</strong><br/>
-  Multi-tenant · config-driven · async everywhere
+  <strong>Open-source, self-hosted AI email tagging: turn noisy threads into clean, confidence-scored tags.</strong><br/>
+  Gmail and Outlook auto-labeling · multi-tenant · config-driven · async everywhere
 </p>
 
 ---
 
-**Most email classifiers are one giant prompt and a pile of labels.** This service treats tagging as infrastructure.
+**Most AI email classifiers are one giant prompt and a pile of labels.** This open-source, self-hosted email tagging service treats tagging as infrastructure.
 
 Each tenant defines its own buckets and tags in MongoDB. Every bucket becomes its own LangGraph node, all buckets tag the same email in parallel, and a validator reviews the candidates before the API answers. Add a tenant without touching code; edit its prompts without redeploying.
 
